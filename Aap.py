@@ -1,11 +1,11 @@
-import streamlit as st
+importfrom streamlit_autorefresh import st_autorefresh streamlit as st
 import yfinance as yf
 import pandas as pd
 from datetime import datetime
 
 st.set_page_config(page_title="AI Gold Analyzer", page_icon="🥇", layout="wide")
 
-st.title("🥇 AI GOLD ANALYZER PRO")
+st.title("🥇 AI GOLD ANALYZER PRO")st_autorefresh(interval=60000, key="gold_refresh")
 st.caption("XAUUSD / Gold Futures | Demo Simulator")
 
 if "history" not in st.session_state:
