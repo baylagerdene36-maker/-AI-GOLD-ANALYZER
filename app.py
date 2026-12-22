@@ -1,657 +1,519 @@
-
 import streamlit as st
 import yfinance as yf
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
+import sqlite3
+
 from datetime import datetime
 
 # =========================
-# PAGE SETTINGS
+# PAGE CONFIG
 # =========================
 
 st.set_page_config(
-    page_title="AI GOLD PRO 4.3",
+    page_title="AI GOLD ANALYZER PRO",
     page_icon="🥇",
     layout="wide"
 )
 
-st.markdown("""
-<style>
-.stApp {
-    background-color: #080d18;
-    color: white;
-}
-[data-testid="stMetric"] {
-    background: #111b2e;
-    padding: 14px;
-    border-radius: 12px;
-    border: 1px solid #263854;
-}
-h1, h2, h3 {
-    color: #e8b84b;
-}
-</style>
-""", unsafe_allow_html=True)
+DB = "gold_analyzer.db"
 
-st.title("🥇 AI GOLD ANALYZER PRO 4.3")
-st.caption("Market Intelligence | Educational Demo Only")
+# =========================
+# DATABASE
+# =========================
+
+def db():
+    return sqlite3.connect(DB)
+
+def init_db():
+    conn = db()
+    c = conn.cursor()
+
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS account (
+            id INTEGER PRIMARY KEY,
+            balance REAL
+        )
+    """)
+
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS trades (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            time TEXT,
+            side TEXT,
+            entry REAL,
+            exit REAL,
+            units REAL,
+            pnl REAL
+        )
+    """)
+
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS position (
+            id INTEGER PRIMARY KEY,
+            side TEXT,
+            entry REAL,
+            units REAL
+        )
+    """)
+
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS signals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            time TEXT,
+            price REAL,
+            signal TEXT,
+            rsi REAL,
+            trend TEXT
+        )
+    """)
+
+    c.execute(
+        "INSERT OR IGNORE INTO account (id, balance) VALUES (1, 10000)"
+    )
+
+    conn.commit()
+    conn.close()
+
+
+def load_data():
+    conn = db()
+
+    balance = conn.execute(
+        "SELECT balance FROM account WHERE id=1"
+    ).fetchone()[0]
+
+    trades = pd.read_sql_query(
+        "SELECT time AS Time, side AS Side, entry AS Entry, "
+        "exit AS Exit, units AS Units, pnl AS P/L "
+        "FROM trades ORDER BY id DESC",
+        conn
+    )
+
+    position = conn.execute(
+        "SELECT side, entry, units FROM position WHERE id=1"
+    ).fetchone()
+
+    conn.close()
+
+    return balance, trades, position
+
+
+init_db()
 
 # =========================
 # SESSION STATE
 # =========================
 
-defaults = {
-    "balance": 10000.0,
-    "position": None,
-    "trades": [],
-    "history": [],
-    "analysis": None
-}
+if "loaded" not in st.session_state:
+    balance, trades, position = load_data()
 
-for key, value in defaults.items():
-    if key not in st.session_state:
-        st.session_state[key] = value
+    st.session_state.balance = balance
+    st.session_state.trades = trades.to_dict("records")
+    st.session_state.position = (
+        {
+            "side": position[0],
+            "entry": position[1],
+            "units": position[2]
+        } if position else None
+    )
+
+    st.session_state.analysis = None
+    st.session_state.loaded = True
+
 
 # =========================
-# MARKET SETTINGS
+# HEADER
 # =========================
 
-st.subheader("⚙️ MARKET SETTINGS")
+st.title("🥇 AI GOLD ANALYZER PRO")
+st.caption("Market Intelligence | Educational Demo Only")
 
-c1, c2 = st.columns(2)
+st.warning(
+    "Demo simulation only. No real-money trading or broker connection. "
+    "Signals are estimates, not financial advice."
+)
 
-with c1:
+# =========================
+# SETTINGS
+# =========================
+
+col1, col2 = st.columns(2)
+
+with col1:
     period = st.selectbox(
-        "Period",
-        ["1d", "5d", "1mo", "3mo"],
+        "Market Period",
+        ["1d", "5d", "1mo", "3mo", "6mo", "1y"],
         index=2
     )
 
-with c2:
-    interval = st.selectbox(
+with col2:
+    timeframe = st.selectbox(
         "Timeframe",
-        ["5m", "15m", "1h", "1d"],
-        index=2
+        ["5m", "15m", "30m", "1h", "1d"],
+        index=3
     )
 
 # =========================
-# DOWNLOAD MARKET DATA
+# MARKET DATA
 # =========================
 
-if st.button("🔄 ANALYZE GOLD", use_container_width=True):
+@st.cache_data(ttl=60)
+def get_market_data(period, timeframe):
+    data = yf.download(
+        "GC=F",
+        period=period,
+        interval=timeframe,
+        progress=False
+    )
 
-    with st.spinner("Downloading Gold data..."):
+    if data.empty:
+        return pd.DataFrame()
 
-        try:
-            df = yf.download(
-                "GC=F",
-                period=period,
-                interval=interval,
-                progress=False,
-                auto_adjust=False
-            )
+    if isinstance(data.columns, pd.MultiIndex):
+        data.columns = data.columns.get_level_values(0)
 
-            if df.empty:
-                st.error("Market data unavailable.")
+    data = data.dropna()
 
+    data["EMA20"] = data["Close"].ewm(span=20).mean()
+    data["EMA50"] = data["Close"].ewm(span=50).mean()
+
+    delta = data["Close"].diff()
+    gain = delta.clip(lower=0)
+    loss = -delta.clip(upper=0)
+
+    avg_gain = gain.ewm(alpha=1/14, adjust=False).mean()
+    avg_loss = loss.ewm(alpha=1/14, adjust=False).mean()
+
+    rs = avg_gain / avg_loss.replace(0, np.nan)
+    data["RSI"] = 100 - (100 / (1 + rs))
+
+    ema12 = data["Close"].ewm(span=12).mean()
+    ema26 = data["Close"].ewm(span=26).mean()
+
+    data["MACD"] = ema12 - ema26
+    data["SignalLine"] = data["MACD"].ewm(span=9).mean()
+
+    return data.dropna()
+
+
+if st.button("🔄 ANALYZE MARKET", use_container_width=True):
+    with st.spinner("Analyzing Gold Market..."):
+        data = get_market_data(period, timeframe)
+
+        if data.empty:
+            st.error("Market data unavailable. Try another timeframe.")
+        else:
+            close = float(data["Close"].iloc[-1])
+            rsi = float(data["RSI"].iloc[-1])
+
+            ema20 = float(data["EMA20"].iloc[-1])
+            ema50 = float(data["EMA50"].iloc[-1])
+
+            macd = float(data["MACD"].iloc[-1])
+            signal_line = float(data["SignalLine"].iloc[-1])
+
+            score = 0
+            score += 1 if ema20 > ema50 else -1
+            score += 1 if rsi > 50 else -1
+            score += 1 if macd > signal_line else -1
+
+            if score >= 2:
+                signal = "BUY"
+            elif score <= -2:
+                signal = "SELL"
             else:
-                if isinstance(df.columns, pd.MultiIndex):
-                    close = df["Close"]
+                signal = "WAIT"
 
-                    if isinstance(close, pd.DataFrame):
-                        close = close.iloc[:, 0]
-                else:
-                    close = df["Close"]
+            if ema20 > ema50:
+                trend = "UPTREND"
+            elif ema20 < ema50:
+                trend = "DOWNTREND"
+            else:
+                trend = "SIDEWAYS"
 
-                close = pd.to_numeric(
-                    close,
-                    errors="coerce"
-                ).dropna()
+            st.session_state.analysis = {
+                "data": data,
+                "price": close,
+                "rsi": rsi,
+                "ema20": ema20,
+                "ema50": ema50,
+                "macd": macd,
+                "signal_line": signal_line,
+                "signal": signal,
+                "trend": trend
+            }
 
-                if len(close) < 30:
-                    st.error("Not enough market data.")
+            conn = db()
+            conn.execute("""
+                INSERT INTO signals (time, price, signal, rsi, trend)
+                VALUES (?, ?, ?, ?, ?)
+            """, (
+                datetime.now().strftime("%Y-%m-%d %H:%M"),
+                close,
+                signal,
+                rsi,
+                trend
+            ))
+            conn.commit()
+            conn.close()
 
-                else:
-
-                    # INDICATORS
-
-                    ema20 = close.ewm(
-                        span=20,
-                        adjust=False
-                    ).mean()
-
-                    ema50 = close.ewm(
-                        span=50,
-                        adjust=False
-                    ).mean()
-
-                    delta = close.diff()
-
-                    gain = delta.clip(
-                        lower=0
-                    ).rolling(14).mean()
-
-                    loss = -delta.clip(
-                        upper=0
-                    ).rolling(14).mean()
-
-                    rs = gain / loss.replace(0, np.nan)
-
-                    rsi = 100 - (100 / (1 + rs))
-
-                    rsi_value = float(rsi.iloc[-1])
-
-                    if np.isnan(rsi_value):
-                        rsi_value = 50.0
-
-                    elif loss.iloc[-1] == 0 and gain.iloc[-1] > 0:
-                        rsi_value = 100.0
-
-                    macd = (
-                        close.ewm(span=12, adjust=False).mean()
-                        - close.ewm(span=26, adjust=False).mean()
-                    )
-
-                    signal_line = macd.ewm(
-                        span=9,
-                        adjust=False
-                    ).mean()
-
-                    price = float(close.iloc[-1])
-                    macd_value = float(macd.iloc[-1])
-
-                    ema20_value = float(ema20.iloc[-1])
-                    ema50_value = float(ema50.iloc[-1])
-
-                    # TREND
-
-                    if ema20_value > ema50_value:
-                        trend = "UPTREND"
-
-                    elif ema20_value < ema50_value:
-                        trend = "DOWNTREND"
-
-                    else:
-                        trend = "SIDEWAYS"
-
-                    # SIGNAL
-
-                    score = 0
-
-                    score += (
-                        1 if ema20_value > ema50_value else -1
-                    )
-
-                    score += (
-                        1 if macd.iloc[-1] > signal_line.iloc[-1] else -1
-                    )
-
-                    score += (
-                        1 if rsi_value > 50 else -1
-                    )
-
-                    if score >= 2:
-                        signal = "BUY"
-
-                    elif score <= -2:
-                        signal = "SELL"
-
-                    else:
-                        signal = "WAIT"
-
-                    # SUPPORT / RESISTANCE
-
-                    support = float(close.tail(50).min())
-                    resistance = float(close.tail(50).max())
-
-                    if trend == "UPTREND":
-                        summary = (
-                            "EMA trend is upward. "
-                            "Monitor momentum and support."
-                        )
-
-                    elif trend == "DOWNTREND":
-                        summary = (
-                            "EMA trend is downward. "
-                            "Monitor momentum and resistance."
-                        )
-
-                    else:
-                        summary = (
-                            "Trend is unclear or sideways. "
-                            "Wait for confirmation."
-                        )
-
-                    # SAVE ANALYSIS
-
-                    st.session_state.analysis = {
-                        "price": price,
-                        "rsi": rsi_value,
-                        "macd": macd_value,
-                        "ema20": ema20,
-                        "ema50": ema50,
-                        "close": close,
-                        "signal": signal,
-                        "trend": trend,
-                        "support": support,
-                        "resistance": resistance,
-                        "summary": summary
-                    }
-
-                    st.session_state.history.insert(0, {
-                        "Time": datetime.now().strftime(
-                            "%Y-%m-%d %H:%M"
-                        ),
-                        "Price": round(price, 2),
-                        "Trend": trend,
-                        "Signal": signal
-                    })
-
-        except Exception as e:
-            st.error(f"Market data error: {e}")
 
 # =========================
-# DASHBOARD
+# ANALYSIS DISPLAY
 # =========================
 
-if st.session_state.analysis is not None:
+a = st.session_state.analysis
 
-    a = st.session_state.analysis
+if a:
 
     st.divider()
     st.subheader("📊 MARKET OVERVIEW")
 
     c1, c2, c3 = st.columns(3)
 
-    c1.metric(
-        "Gold Futures",
-        f"${a['price']:.2f}"
-    )
-
-    c2.metric(
-        "RSI",
-        f"{a['rsi']:.2f}"
-    )
-
-    c3.metric(
-        "Signal",
-        a["signal"]
-    )
-
-    # =====================
-    # TREND DETECTOR
-    # =====================
+    c1.metric("Gold Futures", f"${a['price']:,.2f}")
+    c2.metric("RSI", f"{a['rsi']:.2f}")
+    c3.metric("Signal", a["signal"])
 
     st.subheader("📈 TREND DETECTOR")
 
-    if a["trend"] == "UPTREND":
-        st.success("🟢 UPTREND")
-
-    elif a["trend"] == "DOWNTREND":
-        st.error("🔴 DOWNTREND")
-
-    else:
-        st.warning("🟡 SIDEWAYS")
-
-    st.write(a["summary"])
-
-    # =====================
-    # SUPPORT / RESISTANCE
-    # =====================
+    st.write("Trend:", a["trend"])
 
     st.subheader("🎯 SUPPORT & RESISTANCE")
 
+    recent = a["data"]["Close"].tail(50)
+
+    support = float(recent.min())
+    resistance = float(recent.max())
+
     c1, c2 = st.columns(2)
+    c1.metric("Support", f"${support:,.2f}")
+    c2.metric("Resistance", f"${resistance:,.2f}")
 
-    c1.metric(
-        "Support",
-        f"${a['support']:.2f}"
-    )
+    st.subheader("📉 GOLD PRICE CHART")
 
-    c2.metric(
-        "Resistance",
-        f"${a['resistance']:.2f}"
-    )
-
-    st.caption(
-        "Historical reference levels, not guaranteed price targets."
-    )
-
-    # =====================
-    # GOLD PRICE CHART
-    # =====================
-
-    st.divider()
-    st.subheader("📈 GOLD PRICE CHART")
-
-    chart = pd.DataFrame({
-        "Price": a["close"],
-        "EMA 20": a["ema20"],
-        "EMA 50": a["ema50"]
-    }).dropna().tail(100)
+    chart = a["data"].tail(100)
 
     fig, ax = plt.subplots(figsize=(12, 5))
 
-    ax.plot(
-        chart.index,
-        chart["Price"],
-        label="Price"
-    )
+    ax.plot(chart.index, chart["Close"], label="Gold Price")
+    ax.plot(chart.index, chart["EMA20"], label="EMA 20")
+    ax.plot(chart.index, chart["EMA50"], label="EMA 50")
 
-    ax.plot(
-        chart.index,
-        chart["EMA 20"],
-        label="EMA 20"
-    )
-
-    ax.plot(
-        chart.index,
-        chart["EMA 50"],
-        label="EMA 50"
-    )
-
-    ax.set_title("Gold Futures Price")
     ax.set_ylabel("Price (USD)")
-    ax.set_xlabel("Time")
+    ax.set_title("Gold Futures")
     ax.legend()
-    ax.grid(True, alpha=0.3)
-
-    fig.autofmt_xdate()
-    fig.tight_layout()
+    ax.grid(alpha=0.2)
 
     st.pyplot(fig)
     plt.close(fig)
 
-    st.caption(
-        f"Showing {len(chart)} latest points | GC=F Gold Futures"
-    )
-
-    # =====================
-    # PRICE MOVEMENT
-    # =====================
-
-    st.subheader("💹 PRICE MOVEMENT")
-
-    fig, ax = plt.subplots(figsize=(12, 4))
-
-    ax.plot(
-        chart.index,
-        chart["Price"],
-        label="Gold Price"
-    )
-
-    ax.set_title("Gold Price Movement")
-    ax.set_ylabel("Price (USD)")
-    ax.set_xlabel("Time")
-    ax.legend()
-    ax.grid(True, alpha=0.3)
-
-    fig.autofmt_xdate()
-    fig.tight_layout()
-
-    st.pyplot(fig)
-    plt.close(fig)
-
-    # =====================
-    # INDICATORS
-    # =====================
-
-    st.subheader("📉 INDICATORS")
+    st.subheader("📊 INDICATORS")
 
     c1, c2, c3 = st.columns(3)
+    c1.metric("EMA 20", f"{a['ema20']:,.2f}")
+    c2.metric("EMA 50", f"{a['ema50']:,.2f}")
+    c3.metric("MACD", f"{a['macd']:.3f}")
 
-    c1.metric(
-        "MACD",
-        f"{a['macd']:.4f}"
-    )
 
-    c2.metric(
-        "EMA 20",
-        f"${float(a['ema20'].iloc[-1]):.2f}"
-    )
+# =========================
+# DEMO ACCOUNT
+# =========================
 
-    c3.metric(
-        "EMA 50",
-        f"${float(a['ema50'].iloc[-1]):.2f}"
-    )
+st.divider()
+st.header("💰 DEMO TRADING")
 
-    # =====================
-    # DEMO TRADING
-    # =====================
+balance = st.session_state.balance
+trades = st.session_state.trades
 
-    st.divider()
-    st.subheader("💰 DEMO TRADING")
+total_pnl = sum(float(t["P/L"]) for t in trades)
 
-    st.metric(
-        "Virtual Balance",
-        f"${st.session_state.balance:.2f}"
-    )
+c1, c2, c3 = st.columns(3)
 
-    units = st.number_input(
-        "Demo Units",
-        min_value=0.01,
-        max_value=10.0,
-        value=0.10,
-        step=0.01
-    )
+c1.metric("Balance", f"${balance:,.2f}")
+c2.metric("Closed P/L", f"${total_pnl:,.2f}")
+c3.metric("Closed Trades", len(trades))
 
-    position = st.session_state.position
+# =========================
+# DEMO POSITION
+# =========================
 
-    if position is None:
+if a:
+
+    if st.session_state.position is None:
+
+        units = st.number_input(
+            "Demo units",
+            min_value=0.01,
+            max_value=10.0,
+            value=0.01,
+            step=0.01
+        )
 
         c1, c2 = st.columns(2)
 
         with c1:
-
-            if st.button(
-                "🟢 DEMO BUY",
-                use_container_width=True
-            ):
-
+            if st.button("🟢 DEMO BUY", use_container_width=True):
                 st.session_state.position = {
                     "side": "BUY",
                     "entry": a["price"],
                     "units": units
                 }
 
+                conn = db()
+                conn.execute("""
+                    INSERT OR REPLACE INTO position
+                    (id, side, entry, units)
+                    VALUES (1, ?, ?, ?)
+                """, ("BUY", a["price"], units))
+                conn.commit()
+                conn.close()
+
                 st.rerun()
 
         with c2:
-
-            if st.button(
-                "🔴 DEMO SELL",
-                use_container_width=True
-            ):
-
+            if st.button("🔴 DEMO SELL", use_container_width=True):
                 st.session_state.position = {
                     "side": "SELL",
                     "entry": a["price"],
                     "units": units
                 }
 
+                conn = db()
+                conn.execute("""
+                    INSERT OR REPLACE INTO position
+                    (id, side, entry, units)
+                    VALUES (1, ?, ?, ?)
+                """, ("SELL", a["price"], units))
+                conn.commit()
+                conn.close()
+
                 st.rerun()
 
     else:
 
+        position = st.session_state.position
+
         entry = position["entry"]
+        current = a["price"]
         quantity = position["units"]
 
         if position["side"] == "BUY":
-            pnl = (a["price"] - entry) * quantity
-
+            floating = (current - entry) * quantity
         else:
-            pnl = (entry - a["price"]) * quantity
+            floating = (entry - current) * quantity
 
-        st.write("Position:", position["side"])
-        st.write("Entry Price:", f"${entry:.2f}")
-        st.write(
-            "Latest Analyzed Price:",
-            f"${a['price']:.2f}"
-        )
+        st.info(f"Open position: {position['side']}")
+        st.write(f"Entry: ${entry:,.2f}")
+        st.write(f"Current: ${current:,.2f}")
+        st.metric("Floating P/L", f"${floating:,.2f}")
 
-        st.metric(
-            "Open Demo P/L",
-            f"${pnl:.2f}"
-        )
+        if st.button("CLOSE DEMO POSITION", use_container_width=True):
 
-        if st.button("⚪ CLOSE DEMO POSITION"):
-
+            pnl = floating
             st.session_state.balance += pnl
 
-            st.session_state.trades.insert(0, {
-                "Time": datetime.now().strftime(
-                    "%Y-%m-%d %H:%M"
-                ),
+            trade = {
+                "Time": datetime.now().strftime("%Y-%m-%d %H:%M"),
                 "Side": position["side"],
                 "Entry": round(entry, 2),
-                "Exit": round(a["price"], 2),
+                "Exit": round(current, 2),
                 "Units": quantity,
                 "P/L": round(pnl, 2)
-            })
+            }
 
-            st.session_state.position = None
+            st.session_state.trades.insert(0, trade)
 
-            st.rerun()
+            conn = db()
 
-    # =====================
-    # DEMO PERFORMANCE
-    # =====================
-
-    st.divider()
-    st.subheader("🏆 DEMO PERFORMANCE")
-
-    trades = st.session_state.trades
-
-    if trades:
-
-        total = len(trades)
-
-        wins = sum(
-            1 for t in trades if t["P/L"] > 0
-        )
-
-        losses = sum(
-            1 for t in trades if t["P/L"] < 0
-        )
-
-        breakeven = sum(
-            1 for t in trades if t["P/L"] == 0
-        )
-
-        decided = wins + losses
-
-        win_rate = (
-            wins / decided * 100
-            if decided > 0 else 0
-        )
-
-        total_pnl = sum(
-            t["P/L"] for t in trades
-        )
-
-        c1, c2, c3, c4 = st.columns(4)
-
-        c1.metric("Closed Trades", total)
-        c2.metric("Wins", wins)
-        c3.metric("Losses", losses)
-        c4.metric("Win Rate", f"{win_rate:.1f}%")
-
-        st.caption(
-            f"Break-even trades: {breakeven}"
-        )
-
-        st.metric(
-            "Total Demo P/L",
-            f"${total_pnl:.2f}"
-        )
-
-        # =====================
-        # EQUITY CURVE
-        # =====================
-
-        st.subheader("📈 EQUITY CURVE")
-
-        starting_balance = (
-            st.session_state.balance - total_pnl
-        )
-
-        chronological = list(reversed(trades))
-
-        equity = [starting_balance]
-
-        for trade in chronological:
-
-            equity.append(
-                equity[-1] + trade["P/L"]
+            conn.execute(
+                "UPDATE account SET balance=? WHERE id=1",
+                (st.session_state.balance,)
             )
 
-        fig, ax = plt.subplots(figsize=(12, 4))
+            conn.execute("""
+                INSERT INTO trades
+                (time, side, entry, exit, units, pnl)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (
+                trade["Time"],
+                trade["Side"],
+                trade["Entry"],
+                trade["Exit"],
+                trade["Units"],
+                trade["P/L"]
+            ))
 
-        ax.plot(
-            range(len(equity)),
-            equity,
-            marker="o"
-        )
+            conn.execute("DELETE FROM position")
 
-        ax.set_title("Demo Account Equity")
-        ax.set_xlabel("Closed Trades")
-        ax.set_ylabel("Balance (USD)")
-        ax.grid(True, alpha=0.3)
+            conn.commit()
+            conn.close()
 
-        fig.tight_layout()
+            st.session_state.position = None
+            st.rerun()
 
-        st.pyplot(fig)
-        plt.close(fig)
 
-        st.metric(
-            "Current Demo Equity",
-            f"${st.session_state.balance:.2f}"
-        )
+# =========================
+# PERFORMANCE
+# =========================
 
-        # TRADE HISTORY
+st.divider()
+st.header("🏆 DEMO PERFORMANCE")
 
-        st.subheader("📜 TRADE HISTORY")
+trades = st.session_state.trades
 
-        st.dataframe(
-            pd.DataFrame(trades),
-            use_container_width=True
-        )
+if trades:
 
-    else:
+    df = pd.DataFrame(trades)
 
-        st.info(
-            "Close a demo position to see performance statistics."
-        )
+    wins = sum(float(x["P/L"]) > 0 for x in trades)
+    losses = sum(float(x["P/L"]) < 0 for x in trades)
 
-    # =====================
-    # SIGNAL HISTORY
-    # =====================
+    decided = wins + losses
+    win_rate = (wins / decided * 100) if decided else 0
 
-    st.subheader("🕒 SIGNAL HISTORY")
+    total_pnl = sum(float(x["P/L"]) for x in trades)
 
-    if st.session_state.history:
+    c1, c2, c3, c4 = st.columns(4)
 
-        st.dataframe(
-            pd.DataFrame(
-                st.session_state.history
-            ),
-            use_container_width=True
-        )
+    c1.metric("Wins", wins)
+    c2.metric("Losses", losses)
+    c3.metric("Win Rate", f"{win_rate:.1f}%")
+    c4.metric("Total P/L", f"${total_pnl:,.2f}")
+
+    st.subheader("📜 TRADE HISTORY")
+    st.dataframe(df, use_container_width=True)
+
+    chronological = list(reversed(trades))
+    starting_balance = st.session_state.balance - total_pnl
+
+    equity = [starting_balance]
+
+    for trade in chronological:
+        equity.append(equity[-1] + float(trade["P/L"]))
+
+    fig, ax = plt.subplots(figsize=(12, 4))
+    ax.plot(range(len(equity)), equity, marker="o")
+    ax.set_title("Demo Equity Curve")
+    ax.set_xlabel("Closed Trades")
+    ax.set_ylabel("Balance (USD)")
+    ax.grid(alpha=0.2)
+
+    st.pyplot(fig)
+    plt.close(fig)
 
 else:
-
-    st.info(
-        "Press ANALYZE GOLD to download market data and display charts."
-    )
+    st.info("No demo trades yet. Start with a demo position.")
 
 # =========================
-# DISCLAIMER
+# FOOTER
 # =========================
 
-st.warning(
-    "Educational demo only. No real-money orders. "
-    "GC=F is Gold Futures, not exact XAUUSD spot. "
-    "Demo P/L excludes fees and slippage. "
-    "Indicator signals are not guaranteed predictions."
+st.divider()
+
+st.caption(
+    "AI GOLD ANALYZER PRO 4.4 | Educational demo only | "
+    "Data: Yahoo Finance GC=F | No real-money trading"
 )
