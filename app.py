@@ -10,7 +10,7 @@ from datetime import datetime
 # =========================
 
 st.set_page_config(
-    page_title="AI GOLD PRO 4.1",
+    page_title="AI GOLD PRO 4.2",
     page_icon="🥇",
     layout="wide"
 )
@@ -33,7 +33,7 @@ h1, h2, h3 {
 </style>
 """, unsafe_allow_html=True)
 
-st.title("🥇 AI GOLD ANALYZER PRO 4.1")
+st.title("🥇 AI GOLD ANALYZER PRO 4.2")
 st.caption("Market Intelligence | Educational Demo Only")
 
 # =========================
@@ -56,7 +56,7 @@ for key, value in defaults.items():
 # MARKET SETTINGS
 # =========================
 
-st.subheader("⚙️ Market Settings")
+st.subheader("⚙️ MARKET SETTINGS")
 
 c1, c2 = st.columns(2)
 
@@ -75,12 +75,12 @@ with c2:
     )
 
 # =========================
-# DOWNLOAD DATA
+# ANALYZE GOLD
 # =========================
 
 if st.button("🔄 ANALYZE GOLD", use_container_width=True):
 
-    with st.spinner("Downloading Gold data..."):
+    with st.spinner("Analyzing Gold market..."):
 
         try:
             df = yf.download(
@@ -93,17 +93,13 @@ if st.button("🔄 ANALYZE GOLD", use_container_width=True):
 
             if df.empty:
                 st.error("Market data unavailable. Try another timeframe.")
-
             else:
-                # Handle Yahoo Finance MultiIndex columns
+
                 if isinstance(df.columns, pd.MultiIndex):
-                    if "Close" in df.columns.get_level_values(0):
-                        close = df["Close"]
-                        if isinstance(close, pd.DataFrame):
-                            close = close.iloc[:, 0]
-                    else:
-                        st.error("Close price column not found.")
-                        st.stop()
+                    close = df["Close"]
+
+                    if isinstance(close, pd.DataFrame):
+                        close = close.iloc[:, 0]
                 else:
                     close = df["Close"]
 
@@ -113,10 +109,10 @@ if st.button("🔄 ANALYZE GOLD", use_container_width=True):
                 ).dropna()
 
                 if len(close) < 30:
-                    st.error("Not enough market data. Try a longer period.")
-
+                    st.error("Not enough market data.")
                 else:
-                    # Indicators
+
+                    # INDICATORS
                     ema20 = close.ewm(
                         span=20,
                         adjust=False
@@ -135,6 +131,13 @@ if st.button("🔄 ANALYZE GOLD", use_container_width=True):
                     rs = gain / loss.replace(0, np.nan)
                     rsi = 100 - (100 / (1 + rs))
 
+                    rsi_value = float(rsi.iloc[-1])
+
+                    if np.isnan(rsi_value):
+                        rsi_value = 50.0
+                    elif loss.iloc[-1] == 0 and gain.iloc[-1] > 0:
+                        rsi_value = 100.0
+
                     macd = (
                         close.ewm(span=12, adjust=False).mean()
                         - close.ewm(span=26, adjust=False).mean()
@@ -146,16 +149,11 @@ if st.button("🔄 ANALYZE GOLD", use_container_width=True):
                     ).mean()
 
                     price = float(close.iloc[-1])
-                    rsi_value = float(rsi.iloc[-1])
-
-                    if np.isnan(rsi_value):
-                        rsi_value = 50.0
-
                     macd_value = float(macd.iloc[-1])
                     ema20_value = float(ema20.iloc[-1])
                     ema50_value = float(ema50.iloc[-1])
 
-                    # Trend
+                    # TREND
                     if ema20_value > ema50_value:
                         trend = "UPTREND"
                     elif ema20_value < ema50_value:
@@ -163,7 +161,7 @@ if st.button("🔄 ANALYZE GOLD", use_container_width=True):
                     else:
                         trend = "SIDEWAYS"
 
-                    # Indicator agreement
+                    # SIGNAL
                     score = 0
                     score += 1 if ema20_value > ema50_value else -1
                     score += 1 if macd.iloc[-1] > signal_line.iloc[-1] else -1
@@ -180,20 +178,11 @@ if st.button("🔄 ANALYZE GOLD", use_container_width=True):
                     resistance = float(close.tail(50).max())
 
                     if trend == "UPTREND":
-                        summary = (
-                            "The current EMA trend is upward. "
-                            "Monitor momentum and historical support."
-                        )
+                        summary = "EMA trend is upward. Monitor momentum and support."
                     elif trend == "DOWNTREND":
-                        summary = (
-                            "The current EMA trend is downward. "
-                            "Monitor momentum and historical resistance."
-                        )
+                        summary = "EMA trend is downward. Monitor momentum and resistance."
                     else:
-                        summary = (
-                            "The trend is unclear or sideways. "
-                            "Wait for stronger confirmation."
-                        )
+                        summary = "Trend is unclear or sideways. Wait for confirmation."
 
                     st.session_state.analysis = {
                         "price": price,
@@ -232,25 +221,11 @@ if st.session_state.analysis is not None:
 
     c1, c2, c3 = st.columns(3)
 
-    c1.metric(
-        "Gold Futures",
-        f"${a['price']:.2f}"
-    )
+    c1.metric("Gold Futures", f"${a['price']:.2f}")
+    c2.metric("RSI", f"{a['rsi']:.2f}")
+    c3.metric("Signal", a["signal"])
 
-    c2.metric(
-        "RSI",
-        f"{a['rsi']:.2f}"
-    )
-
-    c3.metric(
-        "Signal",
-        a["signal"]
-    )
-
-    # =====================
-    # TREND DETECTOR
-    # =====================
-
+    # TREND
     st.subheader("📈 TREND DETECTOR")
 
     if a["trend"] == "UPTREND":
@@ -262,30 +237,18 @@ if st.session_state.analysis is not None:
 
     st.write(a["summary"])
 
-    # =====================
     # SUPPORT / RESISTANCE
-    # =====================
-
     st.subheader("🎯 SUPPORT & RESISTANCE")
 
     c1, c2 = st.columns(2)
 
-    c1.metric(
-        "Support",
-        f"${a['support']:.2f}"
-    )
+    c1.metric("Support", f"${a['support']:.2f}")
+    c2.metric("Resistance", f"${a['resistance']:.2f}")
 
-    c2.metric(
-        "Resistance",
-        f"${a['resistance']:.2f}"
-    )
-
-    st.caption(
-        "Historical reference levels, not guaranteed price targets."
-    )
+    st.caption("Historical reference levels, not guaranteed price targets.")
 
     # =====================
-    # GOLD PRICE CHART
+    # GOLD CHART FIX
     # =====================
 
     st.divider()
@@ -300,33 +263,35 @@ if st.session_state.analysis is not None:
     chart = chart.replace(
         [np.inf, -np.inf],
         np.nan
-    ).dropna()
+    ).dropna().tail(100)
 
-    chart = chart.tail(100)
+    chart.index.name = "Time"
+    chart = chart.reset_index()
 
     st.line_chart(
-        chart,
+        data=chart,
+        x="Time",
+        y=["Price", "EMA 20", "EMA 50"],
         height=450,
         use_container_width=True
     )
 
     st.caption(
-        f"Showing {len(chart)} latest data points | GC=F Gold Futures"
+        f"Showing {len(chart)} latest points | GC=F Gold Futures"
     )
 
-    # Price-only chart
+    # PRICE MOVEMENT
     st.subheader("💹 PRICE MOVEMENT")
 
     st.line_chart(
-        chart[["Price"]],
+        data=chart,
+        x="Time",
+        y="Price",
         height=300,
         use_container_width=True
     )
 
-    # =====================
     # INDICATORS
-    # =====================
-
     st.subheader("📉 INDICATORS")
 
     c1, c2, c3 = st.columns(3)
@@ -362,10 +327,7 @@ if st.session_state.analysis is not None:
         c1, c2 = st.columns(2)
 
         with c1:
-            if st.button(
-                "🟢 DEMO BUY",
-                use_container_width=True
-            ):
+            if st.button("🟢 DEMO BUY", use_container_width=True):
                 st.session_state.position = {
                     "side": "BUY",
                     "entry": a["price"],
@@ -374,10 +336,7 @@ if st.session_state.analysis is not None:
                 st.rerun()
 
         with c2:
-            if st.button(
-                "🔴 DEMO SELL",
-                use_container_width=True
-            ):
+            if st.button("🔴 DEMO SELL", use_container_width=True):
                 st.session_state.position = {
                     "side": "SELL",
                     "entry": a["price"],
@@ -399,10 +358,7 @@ if st.session_state.analysis is not None:
         st.write("Entry Price:", f"${entry:.2f}")
         st.write("Latest Analyzed Price:", f"${a['price']:.2f}")
 
-        st.metric(
-            "Open Demo P/L",
-            f"${pnl:.2f}"
-        )
+        st.metric("Open Demo P/L", f"${pnl:.2f}")
 
         if st.button("⚪ CLOSE DEMO POSITION"):
 
@@ -432,10 +388,14 @@ if st.session_state.analysis is not None:
     if trades:
 
         total = len(trades)
+
         wins = sum(1 for t in trades if t["P/L"] > 0)
         losses = sum(1 for t in trades if t["P/L"] < 0)
+        breakeven = sum(1 for t in trades if t["P/L"] == 0)
 
-        win_rate = wins / total * 100
+        decided = wins + losses
+        win_rate = wins / decided * 100 if decided else 0
+
         total_pnl = sum(t["P/L"] for t in trades)
 
         c1, c2, c3, c4 = st.columns(4)
@@ -445,14 +405,16 @@ if st.session_state.analysis is not None:
         c3.metric("Losses", losses)
         c4.metric("Win Rate", f"{win_rate:.1f}%")
 
-        st.metric(
-            "Total Demo P/L",
-            f"${total_pnl:.2f}"
-        )
+        st.caption(f"Break-even trades: {breakeven}")
 
-        # Equity curve
+        st.metric("Total Demo P/L", f"${total_pnl:.2f}")
+
+        # EQUITY CURVE FIX
+        starting_balance = st.session_state.balance - total_pnl
+
         chronological = list(reversed(trades))
-        equity = [10000.0]
+
+        equity = [starting_balance]
 
         for trade in chronological:
             equity.append(
@@ -460,15 +422,23 @@ if st.session_state.analysis is not None:
             )
 
         equity_df = pd.DataFrame({
+            "Trade": range(len(equity)),
             "Demo Equity": equity
         })
 
         st.subheader("📈 EQUITY CURVE")
 
         st.line_chart(
-            equity_df,
+            data=equity_df,
+            x="Trade",
+            y="Demo Equity",
             height=300,
             use_container_width=True
+        )
+
+        st.metric(
+            "Current Demo Equity",
+            f"${st.session_state.balance:.2f}"
         )
 
         st.subheader("📜 TRADE HISTORY")
@@ -479,28 +449,19 @@ if st.session_state.analysis is not None:
         )
 
     else:
-        st.info(
-            "Close a demo position to see performance statistics."
-        )
+        st.info("Close a demo position to see performance statistics.")
 
-    # =====================
     # SIGNAL HISTORY
-    # =====================
-
     st.subheader("🕒 SIGNAL HISTORY")
 
     if st.session_state.history:
-
         st.dataframe(
             pd.DataFrame(st.session_state.history),
             use_container_width=True
         )
 
 else:
-
-    st.info(
-        "Press ANALYZE GOLD to download market data and display charts."
-    )
+    st.info("Press ANALYZE GOLD to download market data and display charts.")
 
 # =========================
 # DISCLAIMER
@@ -512,3 +473,4 @@ st.warning(
     "Demo P/L excludes fees and slippage. "
     "Indicator signals are not guaranteed predictions."
 )
+0
