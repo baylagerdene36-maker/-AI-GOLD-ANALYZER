@@ -17,7 +17,7 @@ st.set_page_config(
     layout="wide"
 )
 
-DB = "gold_analyzer.db"
+DB = "gold_analyzer_v44.db"
 
 # =========================
 # DATABASE
