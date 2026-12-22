@@ -132,18 +132,16 @@ if "analysis" in st.session_state:
     st.caption(
         "This is an indicator agreement score, not a probability "
         "of a profitable trade."
-    )
+    ) 
+        st.subheader("📈 Gold Chart")
 
-    st.subheader("📈 Gold Chart")
     support = float(a["close"].tail(50).min())
-resistance = float(a["close"].tail(50).max())
+    resistance = float(a["close"].tail(50).max())
 
-st.subheader("🎯 Support & Resistance")
+    col1, col2 = st.columns(2)
+    col1.metric("Support", f"${support:.2f}")
+    col2.metric("Resistance", f"${resistance:.2f}")
 
-col1, col2 = st.columns(2)
-
-col1.metric("Support", f"${support:.2f}")
-col2.metric("Resistance", f"${resistance:.2f}")
     chart = pd.DataFrame({
         "Price": a["close"],
         "EMA 20": a["ema20"],
@@ -151,6 +149,7 @@ col2.metric("Resistance", f"${resistance:.2f}")
     })
 
     st.line_chart(chart)
+    
 
     st.subheader("📉 Indicators")
 
