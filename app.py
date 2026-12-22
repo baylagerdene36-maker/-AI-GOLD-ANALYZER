@@ -233,7 +233,30 @@ if st.session_state.analysis is not None:
         "EMA 50": a["ema50"]
     })
 
-    st.line_chart(chart)
+    
+# Improved Gold Chart
+st.subheader("📈 GOLD PRICE CHART")
+
+chart = pd.DataFrame({
+    "Price": a["close"].astype(float),
+    "EMA 20": a["ema20"].astype(float),
+    "EMA 50": a["ema50"].astype(float)
+})
+
+chart = chart.replace([np.inf, -np.inf], np.nan)
+chart = chart.dropna()
+
+# Show latest 100 candles
+chart = chart.tail(100)
+
+st.line_chart(
+    chart,
+    height=450,
+    use_container_width=True
+)
+
+st.caption("Gold Futures | Latest 100 data points")
+
 
     # Demo trading
     st.divider()
