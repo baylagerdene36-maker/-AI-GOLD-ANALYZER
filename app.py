@@ -4,7 +4,22 @@ import pandas as pd
 from datetime import datetime
 from streamlit_autorefresh import st_autorefresh
 st.set_page_config(page_title="AI Gold Analyzer", page_icon="🥇", layout="wide")
-
+st.markdown("""
+<style>
+.stApp {
+    background-color: #080d18;
+    color: white;
+}
+[data-testid="stMetric"] {
+    background: #111b2e;
+    padding: 18px;
+    border-radius: 14px;
+}
+h1, h2, h3 {
+    color: #e8b84b;
+}
+</style>
+""", unsafe_allow_html=True)
 st.title("🥇 AI GOLD ANALYZER PRO")
 st_autorefresh(interval=60000, key="gold_refresh")
 st.caption("XAUUSD / Gold Futures | Demo Simulator")
