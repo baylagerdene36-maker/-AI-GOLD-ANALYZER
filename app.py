@@ -483,7 +483,7 @@ if st.session_state.analysis is not None:
         else:
             pnl = (entry - a["price"]) * quantity
 
-        st.write("Position:", position["side])
+        st.write("Position:", position["side"])
         st.write("Entry Price:", f"${entry:.2f}")
         st.write(
             "Latest Analyzed Price:",
