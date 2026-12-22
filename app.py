@@ -4,7 +4,7 @@ import pandas as pd
 from datetime import datetime
 
 st.set_page_config(
-    page_title="AI Gold Analyzer PRO",
+    page_title="AI GOLD PRO",
     page_icon="🥇",
     layout="wide"
 )
@@ -12,12 +12,12 @@ st.set_page_config(
 st.markdown("""
 <style>
 .stApp {
-    background: #080d18;
+    background-color: #080d18;
     color: white;
 }
 [data-testid="stMetric"] {
     background: #111b2e;
-    padding: 16px;
+    padding: 15px;
     border-radius: 12px;
     border: 1px solid #263854;
 }
@@ -30,18 +30,18 @@ h1, h2, h3 {
 st.title("🥇 AI GOLD ANALYZER PRO")
 st.caption("Gold Market Analysis | Demo Only")
 
-if "balance" not in st.session_state:
-    st.session_state.balance = 10000.0
-
 if "history" not in st.session_state:
     st.session_state.history = []
+
+if "balance" not in st.session_state:
+    st.session_state.balance = 10000.0
 
 period = st.selectbox("Period", ["1d", "5d", "1mo", "3mo"])
 interval = st.selectbox("Timeframe", ["5m", "15m", "1h", "1d"])
 
 if st.button("🔄 Analyze Gold"):
 
-    with st.spinner("Analyzing market..."):
+    with st.spinner("Analyzing Gold..."):
 
         df = yf.download(
             "GC=F",
@@ -78,38 +78,42 @@ if st.button("🔄 Analyze Gold"):
 
             price = float(close.iloc[-1])
             rsi_value = float(rsi.iloc[-1])
-            macd_value = float(macd.iloc[-1])
 
             score = 0
-
             score += 1 if ema20.iloc[-1] > ema50.iloc[-1] else -1
             score += 1 if macd.iloc[-1] > signal_line.iloc[-1] else -1
             score += 1 if rsi_value > 50 else -1
 
-            signal = (
-                "BUY" if score >= 2
-                else "SELL" if score <= -2
-                else "WAIT"
-            )
+            if score >= 2:
+                signal = "BUY"
+            elif score <= -2:
+                signal = "SELL"
+            else:
+                signal = "WAIT"
 
             confidence = round(abs(score) / 3 * 100, 1)
+
+            support = float(close.tail(50).min())
+            resistance = float(close.tail(50).max())
 
             st.session_state.analysis = {
                 "price": price,
                 "rsi": rsi_value,
-                "macd": macd_value,
+                "macd": float(macd.iloc[-1]),
+                "ema20": ema20,
+                "ema50": ema50,
+                "close": close,
                 "signal": signal,
                 "confidence": confidence,
-                "close": close,
-                "ema20": ema20,
-                "ema50": ema50
+                "support": support,
+                "resistance": resistance
             }
 
             st.session_state.history.insert(0, {
                 "Time": datetime.now().strftime("%Y-%m-%d %H:%M"),
                 "Price": round(price, 2),
                 "Signal": signal,
-                "Confidence": confidence
+                "Score": confidence
             })
 
 if "analysis" in st.session_state:
@@ -125,22 +129,22 @@ if "analysis" in st.session_state:
     c3.metric("Signal", a["signal"])
 
     st.metric(
-        "Indicator Agreement Score",
+        "Indicator Agreement",
         f"{a['confidence']}%"
     )
 
     st.caption(
-        "This is an indicator agreement score, not a probability "
-        "of a profitable trade."
-    ) 
-        st.subheader("📈 Gold Chart")
+        "Agreement score is not a probability of profit."
+    )
 
-    support = float(a["close"].tail(50).min())
-    resistance = float(a["close"].tail(50).max())
+    st.subheader("🎯 Support & Resistance")
 
-    col1, col2 = st.columns(2)
-    col1.metric("Support", f"${support:.2f}")
-    col2.metric("Resistance", f"${resistance:.2f}")
+    c1, c2 = st.columns(2)
+
+    c1.metric("Support", f"${a['support']:.2f}")
+    c2.metric("Resistance", f"${a['resistance']:.2f}")
+
+    st.subheader("📈 Gold Chart")
 
     chart = pd.DataFrame({
         "Price": a["close"],
@@ -149,7 +153,6 @@ if "analysis" in st.session_state:
     })
 
     st.line_chart(chart)
-    
 
     st.subheader("📉 Indicators")
 
@@ -170,11 +173,7 @@ if "analysis" in st.session_state:
         history_df = pd.DataFrame(st.session_state.history)
         st.dataframe(history_df, use_container_width=True)
 
-        st.line_chart(
-            history_df.set_index("Time")["Price"]
-        )
-
 st.warning(
-    "Educational simulation only. No real-money orders. "
-    "Gold futures data is not identical to XAUUSD spot."
+    "Educational demo only. No real-money orders. "
+    "GC=F is Gold Futures, not exact XAUUSD spot."
 )
