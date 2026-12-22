@@ -1,5 +1,5 @@
 streamlit
 yfinance
 pandas
-streamlit-autorefresh
+numpy
 matplotlib
