@@ -76,9 +76,9 @@ if st.button("🔄 Refresh & Analyze"):
             score += 1 if rsi_value > 50 else -1
 
             signal = "BUY" if score >= 2 else "SELL" if score <= -2 else "WAIT"
-confidence = round(abs(score) / 3 * 100, 1)
+            confidence = round(abs(score) / 3 * 100, 1)
 
-st.metric("Signal Confidence", f"{confidence}%")
+            st.metric("Signal Confidence", f"{confidence}%")
             st.session_state.history.insert(0, {
                 "Time": datetime.now().strftime("%H:%M:%S"),
                 "Price": round(price, 2),
